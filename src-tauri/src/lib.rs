@@ -1,9 +1,9 @@
-use std::process::Command;
-use tauri::State;
-use std::sync::Mutex;
+use serde::Serialize;
 use std::fs;
 use std::path::Path;
-use serde::Serialize;
+use std::process::Command;
+use std::sync::Mutex;
+use tauri::State;
 
 #[derive(Serialize)]
 pub struct VideoDevice {
@@ -55,7 +55,7 @@ fn get_v4l2_devices() -> Result<Vec<VideoDevice>, String> {
         for entry in entries.flatten() {
             let dev_name = entry.file_name().to_string_lossy().to_string(); // e.g. "video0"
             let sys_dir = entry.path();
-            
+
             let card_name_path = sys_dir.join("name");
             let name = if card_name_path.exists() {
                 fs::read_to_string(card_name_path)
@@ -67,7 +67,7 @@ fn get_v4l2_devices() -> Result<Vec<VideoDevice>, String> {
             };
 
             // Check if driver or name contains loopback indicators
-            let is_loopback = name.to_lowercase().contains("loopback") 
+            let is_loopback = name.to_lowercase().contains("loopback")
                 || name.to_lowercase().contains("android webcam")
                 || name.to_lowercase().contains("dummy");
 
@@ -133,7 +133,12 @@ fn start_scrcpy(
 fn ensure_v4l2loopback() -> Result<String, String> {
     // Tries to load v4l2loopback with a custom label if not already loaded
     let output = std::process::Command::new("pkexec")
-        .args(["modprobe", "v4l2loopback", "exclusive_caps=1", "card_label=Android Webcam"])
+        .args([
+            "modprobe",
+            "v4l2loopback",
+            "exclusive_caps=1",
+            "card_label=Android Webcam",
+        ])
         .output()
         .map_err(|e| format!("Failed to execute modprobe: {}", e))?;
 
@@ -149,7 +154,9 @@ fn stop_scrcpy(state: State<AppState>) -> Result<String, String> {
     let mut pid_guard = state.child_pid.lock().unwrap();
     if let Some(pid) = *pid_guard {
         #[cfg(target_os = "windows")]
-        let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output();
 
         #[cfg(not(target_os = "windows"))]
         let _ = Command::new("kill").arg(pid.to_string()).output();
@@ -164,6 +171,7 @@ fn stop_scrcpy(state: State<AppState>) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
@@ -181,7 +189,7 @@ mod tests {
     #[test]
     fn test_adb_parsing() {
         let mock_adb_output = "List of devices attached\nRZ8N229JERT\tdevice\n123456789\toffline\n";
-        
+
         let devices: Vec<&str> = mock_adb_output
             .lines()
             .skip(1)
