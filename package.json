@@ -1,6 +1,6 @@
 {
   "name": "scrcpy-webcam",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A GUI for scrcpy webcam feature",
   "keywords": [
     "scrcpy",

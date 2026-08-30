@@ -1,6 +1,16 @@
 use std::process::Command;
 use tauri::State;
 use std::sync::Mutex;
+use std::fs;
+use std::path::Path;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct VideoDevice {
+    pub path: String,
+    pub name: String,
+    pub is_loopback: bool,
+}
 
 // Store the active scrcpy process child ID to allow stopping it
 #[derive(Default)]
@@ -29,6 +39,48 @@ fn get_adb_devices() -> Result<Vec<String>, String> {
         })
         .collect();
 
+    Ok(devices)
+}
+
+#[tauri::command]
+fn get_v4l2_devices() -> Result<Vec<VideoDevice>, String> {
+    let mut devices = Vec::new();
+    let v4l_path = Path::new("/sys/class/video4linux");
+
+    if !v4l_path.exists() {
+        return Ok(devices);
+    }
+
+    if let Ok(entries) = fs::read_dir(v4l_path) {
+        for entry in entries.flatten() {
+            let dev_name = entry.file_name().to_string_lossy().to_string(); // e.g. "video0"
+            let sys_dir = entry.path();
+            
+            let card_name_path = sys_dir.join("name");
+            let name = if card_name_path.exists() {
+                fs::read_to_string(card_name_path)
+                    .unwrap_or_else(|_| dev_name.clone())
+                    .trim()
+                    .to_string()
+            } else {
+                dev_name.clone()
+            };
+
+            // Check if driver or name contains loopback indicators
+            let is_loopback = name.to_lowercase().contains("loopback") 
+                || name.to_lowercase().contains("android webcam")
+                || name.to_lowercase().contains("dummy");
+
+            devices.push(VideoDevice {
+                path: format!("/dev/{}", dev_name),
+                name,
+                is_loopback,
+            });
+        }
+    }
+
+    // Sort devices numerically (/dev/video0, /dev/video1, etc.)
+    devices.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(devices)
 }
 
@@ -78,6 +130,21 @@ fn start_scrcpy(
 }
 
 #[tauri::command]
+fn ensure_v4l2loopback() -> Result<String, String> {
+    // Tries to load v4l2loopback with a custom label if not already loaded
+    let output = std::process::Command::new("pkexec")
+        .args(["modprobe", "v4l2loopback", "exclusive_caps=1", "card_label=Android Webcam"])
+        .output()
+        .map_err(|e| format!("Failed to execute modprobe: {}", e))?;
+
+    if output.status.success() {
+        Ok("v4l2loopback loaded successfully".to_string())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).to_string())
+    }
+}
+
+#[tauri::command]
 fn stop_scrcpy(state: State<AppState>) -> Result<String, String> {
     let mut pid_guard = state.child_pid.lock().unwrap();
     if let Some(pid) = *pid_guard {
@@ -102,7 +169,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_adb_devices,
             start_scrcpy,
-            stop_scrcpy
+            stop_scrcpy,
+            get_v4l2_devices
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
